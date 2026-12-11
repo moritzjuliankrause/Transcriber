@@ -3,9 +3,18 @@ import Foundation
 /// Crash-safe incremental WAV writer (16 kHz, mono, 16-bit PCM).
 /// The RIFF header is re-written and the file is fsync'ed on every flush so an
 /// unclean shutdown still leaves a readable file up to the last flush.
+///
+/// Recordings often live in a cloud-synced folder (OneDrive, iCloud Drive). Their File
+/// Provider uploads a file as soon as writing pauses for a few seconds and then swaps in its
+/// own copy, after which an open handle writes into nothing: a 4 s microphone stall left
+/// mic.wav at 1 s for a whole call. So while open the file is excluded from sync, and every
+/// append checks that the path still is our file; if not, the writer takes over the file at
+/// the path again and pads what went missing with silence, keeping the timeline intact.
 final class WavWriter {
     let url: URL
-    private let handle: FileHandle
+    private var handle: FileHandle
+    private var inode: UInt64 = 0
+    private var lastCheck = Date()
     private let sampleRate: UInt32
     private var dataBytes: UInt32 = 0
     private var pendingSinceFlush = 0
@@ -17,7 +26,9 @@ final class WavWriter {
         self.sampleRate = UInt32(sampleRate)
         self.flushEverySamples = Int(Double(sampleRate) * flushIntervalSeconds)
         FileManager.default.createFile(atPath: url.path, contents: nil)
+        CloudSync.exclude(url, true)
         handle = try FileHandle(forWritingTo: url)
+        inode = WavWriter.inode(ofHandle: handle)
         try handle.write(contentsOf: WavWriter.header(dataBytes: 0, sampleRate: self.sampleRate))
     }
 
@@ -29,17 +40,69 @@ final class WavWriter {
         }
         let data = pcm.withUnsafeBufferPointer { Data(buffer: $0) }
         lock.lock(); defer { lock.unlock() }
-        do {
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-            dataBytes += UInt32(data.count)
-            pendingSinceFlush += samples.count
-            if pendingSinceFlush >= flushEverySamples {
-                try flushLocked()
-            }
-        } catch {
-            NSLog("WavWriter append failed: \(error)")
+        if Date().timeIntervalSince(lastCheck) >= 0.25 {
+            lastCheck = Date()
+            if WavWriter.inode(atPath: url.path) != inode { reattachLocked(reason: "replaced by another process") }
         }
+        do {
+            try writeLocked(data)
+        } catch {
+            // One retry on the file at the path (a sync client may have pulled it from under us).
+            reattachLocked(reason: "write failed: \(error.localizedDescription)")
+            do { try writeLocked(data) } catch { AppLog.write("WavWriter \(url.lastPathComponent): append failed: \(error)") }
+        }
+    }
+
+    private func writeLocked(_ data: Data) throws {
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+        dataBytes += UInt32(data.count)
+        pendingSinceFlush += data.count / 2
+        if pendingSinceFlush >= flushEverySamples {
+            try flushLocked()
+        }
+    }
+
+    /// Opens the file now at `url` (recreating it if gone) and makes it as long as what was
+    /// written so far, padding with silence; the samples since the swap are lost, but the
+    /// channel's timeline stays aligned with the other one.
+    private func reattachLocked(reason: String) {
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        CloudSync.exclude(url, true)
+        guard let fresh = try? FileHandle(forWritingTo: url) else {
+            AppLog.write("WavWriter \(url.lastPathComponent): \(reason); reopening failed")
+            return
+        }
+        try? handle.close()
+        handle = fresh
+        inode = WavWriter.inode(ofHandle: fresh)
+        let wanted = UInt64(44) + UInt64(dataBytes)
+        let have = (try? fresh.seekToEnd()) ?? 0
+        if have < wanted {
+            if have < 44 {
+                try? fresh.truncate(atOffset: 0)
+                try? fresh.write(contentsOf: WavWriter.header(dataBytes: 0, sampleRate: sampleRate))
+            }
+            let start = max(have, 44)
+            try? fresh.write(contentsOf: Data(count: Int(wanted - start)))
+        } else if have > wanted {
+            try? fresh.truncate(atOffset: wanted)
+        }
+        try? flushLocked()
+        AppLog.write(String(format: "WavWriter %@: %@ – reattached, %.1f s padded with silence",
+                            url.lastPathComponent, reason, Double(wanted - min(have, wanted)) / 2 / Double(sampleRate)))
+    }
+
+    private static func inode(atPath path: String) -> UInt64 {
+        var st = stat()
+        return stat(path, &st) == 0 ? UInt64(st.st_ino) : 0
+    }
+
+    private static func inode(ofHandle handle: FileHandle) -> UInt64 {
+        var st = stat()
+        return fstat(handle.fileDescriptor, &st) == 0 ? UInt64(st.st_ino) : 0
     }
 
     var durationSeconds: Double {
@@ -60,8 +123,12 @@ final class WavWriter {
     }
 
     func close() {
+        lock.lock()
+        if WavWriter.inode(atPath: url.path) != inode { reattachLocked(reason: "replaced by another process") }
+        lock.unlock()
         flush()
-        try? handle.close()
+        lock.lock(); try? handle.close(); lock.unlock()
+        CloudSync.exclude(url, false)   // finished: let it sync
     }
 
     static func header(dataBytes: UInt32, sampleRate: UInt32) -> Data {

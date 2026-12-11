@@ -539,6 +539,7 @@ struct AudioSettings: View {
                     ChoiceField(selection: $settings.inputDeviceUID,
                                 options: [("", "System default")] + inputs.map { ($0.uid, $0.name) })
                 }
+                ToggleRow(title: "Boost quiet microphone", caption: "Raises a quiet microphone (such as the MacBook's built-in one) to a steady speaking level, so your side is transcribed reliably.", isOn: $settings.micAutoGain)
                 ToggleRow(title: "Echo gate", caption: "Mutes the far end's loudspeaker echo in your mic using the system audio as reference. Recommended.", isOn: $settings.echoGate)
                 ToggleRow(title: "Apple voice processing", caption: "Experimental. If your microphone channel stays silent, turn this off. Headphones are the safest way to keep the other side out of your microphone.", isOn: $settings.echoCancellation)
             }

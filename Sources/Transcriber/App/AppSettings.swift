@@ -48,6 +48,7 @@ final class AppSettings: ObservableObject {
     @Published var inputDeviceUID: String { didSet { defaults.set(inputDeviceUID, forKey: "inputDeviceUID") } }
     @Published var echoCancellation: Bool { didSet { defaults.set(echoCancellation, forKey: "echoCancellation") } }
     @Published var echoGate: Bool { didSet { defaults.set(echoGate, forKey: "echoGate") } }
+    @Published var micAutoGain: Bool { didSet { defaults.set(micAutoGain, forKey: "micAutoGain") } }
     @Published var captureMicrophone: Bool { didSet { defaults.set(captureMicrophone, forKey: "captureMicrophone") } }
     @Published var captureSystemAudio: Bool { didSet { defaults.set(captureSystemAudio, forKey: "captureSystemAudio") } }
 
@@ -112,6 +113,7 @@ final class AppSettings: ObservableObject {
         inputDeviceUID = str("inputDeviceUID", "")
         echoCancellation = bool("echoCancellation", false)
         echoGate = bool("echoGate", true)
+        micAutoGain = bool("micAutoGain", true)
         captureMicrophone = bool("captureMicrophone", true)
         captureSystemAudio = bool("captureSystemAudio", true)
 

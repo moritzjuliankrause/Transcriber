@@ -29,6 +29,24 @@ enum HeadlessTranscribe {
             var samples = try AudioConverter().resampleAudioFile(input)
             print("Audio: \(String(format: "%.1f", Double(samples.count) / 16_000)) s")
 
+            // `--autogain`: the live microphone's automatic gain, fed in 100 ms slices like capture.
+            if arguments.contains("--autogain") {
+                let agc = MicAutoGain()
+                var boosted: [Float] = []
+                boosted.reserveCapacity(samples.count)
+                var offset = 0
+                while offset < samples.count {
+                    let end = min(samples.count, offset + 1_600)
+                    boosted.append(contentsOf: agc.process(Array(samples[offset..<end])))
+                    offset = end
+                }
+                print("AutoGain: \(agc.stats)")
+                samples = boosted
+                let boostedURL = outRoot.appendingPathComponent("autogain.wav")
+                let w = try WavWriter(url: boostedURL); w.append(samples); w.close()
+                print("Boosted audio written to \(boostedURL.path)")
+            }
+
             // `--reference system.wav`: treat the input as microphone and gate echo against the reference.
             if let ri = arguments.firstIndex(of: "--reference"), ri + 1 < arguments.count {
                 let reference = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: arguments[ri + 1]))

@@ -42,6 +42,10 @@ enum RecordingFinalizer {
     static func process(store: SessionStore, settings: AppSettings, retranscribe: Bool,
                         engine: TranscriptionEngine? = nil, extraTags: [SpeakerTag] = [],
                         progress: @escaping @MainActor (String) -> Void) async -> RemoteDiarizer.Labelled? {
+        // The writers lift the cloud-sync exclusion on close; after a crash (recovery) they never
+        // closed, so lift it here too, or the audio would never sync.
+        for url in [store.micWavURL, store.systemWavURL] { CloudSync.exclude(url, false) }
+
         // Offline re-pass: re-transcribe the kept audio in long context windows and replace the
         // live transcript before dedup / diarization run on it. Same model as live, but each word
         // is decoded in the surrounding sentence instead of as an isolated VAD fragment.
@@ -132,6 +136,17 @@ enum RecordingFinalizer {
             var entries: [TranscriptEntry] = []
             for (index, (channel, url, speaker)) in channels.enumerated() {
                 let samples = (try? WavWriter.readSamples(url: url)) ?? []
+                // A channel whose audio ends well before its live lines (the file was cut short,
+                // e.g. swapped out by a cloud sync client) keeps its live lines: re-transcribing
+                // the stub would silently drop that whole side of the call.
+                let live = store.entries.filter { $0.channel == channel }
+                let audioEnd = Double(samples.count) / 16_000
+                if let liveEnd = live.map(\.end).max(), audioEnd < liveEnd - 5 {
+                    AppLog.write(String(format: "Offline re-pass: %@ audio ends at %.0f s but live lines reach %.0f s – keeping its %d live lines",
+                                        url.lastPathComponent, audioEnd, liveEnd, live.count))
+                    entries += live
+                    continue
+                }
                 guard !samples.isEmpty else { continue }
                 entries += try await OfflineRetranscribe.run(samples: samples, channel: channel,
                                                              speaker: speaker, language: language, engine: asr) { p in

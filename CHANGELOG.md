@@ -3,6 +3,11 @@
 Shown in the app under Settings → General → Show Changes. `scripts/release.sh` adds a
 section for every release; keep entries short, one bullet per user-visible change.
 
+## 0.6.5 (2026-12-11)
+- Fixed your side of the call going missing when transcripts are saved in OneDrive (or another synced folder): the sync client could swap out the half-written microphone recording, and the after-call pass then threw away all your lines. Recordings are now kept out of sync until they're finished, and a swapped file is taken back.
+- The after-call re-pass keeps a channel's live lines if its audio file is shorter than its transcript.
+- New "Boost quiet microphone" (Settings › Audio, on by default): the MacBook's built-in microphone is raised to a steady speaking level, so your waveform moves and the echo gate no longer mutes your words while the other side talks.
+
 ## 0.6.4 (2026-11-25)
 - New "Transcribe Audio File…" in the menu bar menu (right-click the icon): drop an audio or video file (WAV, M4A, MP3, AIFF, MP4, MOV) into a small window, and copy the transcript as plain text, text with timestamps or Markdown. Videos are transcribed from their sound. The file is also saved under Recordings.
 

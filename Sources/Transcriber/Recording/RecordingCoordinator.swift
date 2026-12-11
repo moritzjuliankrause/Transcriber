@@ -13,6 +13,7 @@ final class RecordingCoordinator {
     private var mic: MicrophoneCapture?
     private var system: SystemAudioCapture?
     private var micWav: WavWriter?
+    private var micGain: MicAutoGain?
     private var systemWav: WavWriter?
     private var micProcessor: ChannelProcessor?
     private var systemProcessor: ChannelProcessor?
@@ -280,6 +281,8 @@ final class RecordingCoordinator {
                 micProcessor = processor
                 let wav = try WavWriter(url: store.micWavURL)
                 micWav = wav
+                let autoGain = settings.micAutoGain ? MicAutoGain() : nil
+                micGain = autoGain
                 let capture = MicrophoneCapture { [weak self] rawSamples, hostTime in
                     guard let self else { return }
                     self.noteMicBuffer()   // also while paused, so resuming does not look like a stall
@@ -295,7 +298,10 @@ final class RecordingCoordinator {
                     // The gate runs on the written-sample timeline, the one mic.wav and system.wav
                     // share. Host times of the two capture paths can be offset by more than the
                     // gate's delay search covers, which left it disabled for whole calls.
-                    let samples = muted ? input : (gate?.processMic(input, at: Double(self.micWritten) / 16_000) ?? input)
+                    // Gain before the gate: the gate's near-end thresholds are absolute levels, so a
+                    // quiet built-in mic would otherwise lose your words whenever the far end talks.
+                    let boosted = muted ? input : (autoGain?.process(input) ?? input)
+                    let samples = muted ? boosted : (gate?.processMic(boosted, at: Double(self.micWritten) / 16_000) ?? boosted)
                     self.micWritten += samples.count
                     wav.append(samples)
                     self.notePeak(mic: AudioResampler.peakRMS(samples))
@@ -570,7 +576,7 @@ final class RecordingCoordinator {
         deviceListeners = []
         mic?.stop(); mic = nil
         system?.stop(); system = nil
-        micWav?.close(); micWav = nil
+        micWav?.close(); micWav = nil; micGain = nil
         systemWav?.close(); systemWav = nil
         power = nil
     }
@@ -717,7 +723,7 @@ final class RecordingCoordinator {
         }
         statsTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard let self else { return }
-            AppLog.write("Status: mic=\(Int(self.micWav?.durationSeconds ?? 0))s system=\(Int(self.systemWav?.durationSeconds ?? 0))s levels mic=\(String(format: "%.2f", self.state.micLevel)) sys=\(String(format: "%.2f", self.state.systemLevel)) gate=\(self.echoGate?.stats ?? "off")")
+            AppLog.write("Status: mic=\(Int(self.micWav?.durationSeconds ?? 0))s system=\(Int(self.systemWav?.durationSeconds ?? 0))s levels mic=\(String(format: "%.2f", self.state.micLevel)) sys=\(String(format: "%.2f", self.state.systemLevel)) gate=\(self.echoGate?.stats ?? "off") agc=\(self.micGain?.stats ?? "off")")
         }
         diskTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             guard let self else { return }

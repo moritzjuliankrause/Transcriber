@@ -65,7 +65,6 @@ final class SessionStore {
     let directory: URL
     private(set) var meta: SessionMeta
     private(set) var entries: [TranscriptEntry] = []
-    private let jsonlHandle: FileHandle
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
@@ -97,7 +96,6 @@ final class SessionStore {
                            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")
         let jsonl = dir.appendingPathComponent("transcript.jsonl")
         FileManager.default.createFile(atPath: jsonl.path, contents: nil)
-        jsonlHandle = try FileHandle(forWritingTo: jsonl)
         try writeMeta()
     }
 
@@ -115,8 +113,6 @@ final class SessionStore {
         entries = text.split(separator: "\n").compactMap { line in
             try? decoder.decode(TranscriptEntry.self, from: Data(line.utf8))
         }
-        jsonlHandle = try FileHandle(forWritingTo: jsonl)
-        try jsonlHandle.seekToEnd()
     }
 
     var micWavURL: URL { directory.appendingPathComponent("mic.wav") }
@@ -133,8 +129,7 @@ final class SessionStore {
         lock.lock(); defer { lock.unlock() }
         entries.append(entry)
         if let data = try? encoder.encode(entry) {
-            try? jsonlHandle.write(contentsOf: data + Data("\n".utf8))
-            try? jsonlHandle.synchronize()
+            appendLineLocked(data + Data("\n".utf8))
         }
         renderMarkdownLocked()
     }
@@ -149,8 +144,26 @@ final class SessionStore {
         }
         let jsonl = directory.appendingPathComponent("transcript.jsonl")
         try? blob.write(to: jsonl, options: .atomic)
-        try? jsonlHandle.seekToEnd()
         renderMarkdownLocked()
+    }
+
+    /// Opens the JSONL file per entry instead of holding a handle: a cloud File Provider
+    /// (OneDrive) swaps in its own copy of a file after uploading it, and a held handle would
+    /// then write into the replaced file.
+    private func appendLineLocked(_ data: Data) {
+        let jsonl = directory.appendingPathComponent("transcript.jsonl")
+        if !FileManager.default.fileExists(atPath: jsonl.path) {
+            FileManager.default.createFile(atPath: jsonl.path, contents: nil)
+        }
+        do {
+            let handle = try FileHandle(forWritingTo: jsonl)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+        } catch {
+            AppLog.write("SessionStore: appending to transcript.jsonl failed: \(error)")
+        }
     }
 
     func setTitle(_ title: String) {
@@ -219,10 +232,8 @@ final class SessionStore {
         lock.lock(); renderMarkdownLocked(); lock.unlock()
     }
 
-    func close() {
-        try? jsonlHandle.synchronize()
-        try? jsonlHandle.close()
-    }
+    /// Nothing to release: the JSONL file is opened per entry. Kept for the callers' symmetry.
+    func close() {}
 
     /// Latest transcribed timestamp per channel – used by recovery to know where to resume.
     func lastEnd(for channel: Channel) -> Double {

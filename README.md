@@ -198,6 +198,14 @@ Each recording gets its own folder, `<Transcripts>/<yyyy-MM-dd HH-mm> <title>/`:
 | `mic.wav`, `system.wav` | Raw 16 kHz mono audio, flushed every 2 s. Kept for 7 days by default (Settings › Output). |
 | `session.json` | Metadata and status (`recording` / `complete`), names typed during the call, mute phases. |
 
+The transcript folder can sit in a cloud-synced folder (OneDrive, iCloud Drive, Dropbox).
+While a recording runs, `mic.wav` and `system.wav` are kept out of sync, and they're
+uploaded once the recording ends. Sync clients upload a file as soon as writing pauses and
+then swap in their own copy; if that happens anyway, Transcriber notices, takes the file
+back and carries on. `transcript.jsonl` is opened fresh for every segment, so a swap
+can't cost lines there either. If one channel's audio still ends up shorter than its live
+transcript, the after-call re-pass keeps that channel's live lines rather than dropping them.
+
 If the Mac crashes mid-call, the transcript up to the last segment is already on disk.
 Next time you launch, Transcriber offers to finalize that session: it transcribes
 whatever audio hadn't been processed yet and writes the final files.
@@ -224,6 +232,13 @@ whatever audio hadn't been processed yet and writes the final files.
   recordings. Only names you give are learned, never automatic matches, and the bar for
   a match is set high: an unknown voice stays "Speaker N" rather than getting the wrong
   name. You can forget each voice in Settings, or all at once.
+- **Boost quiet microphone** (Settings › Audio, on by default). Without voice processing,
+  a MacBook's built-in microphone delivers speech about 20 dB quieter than AirPods or a
+  headset, and call apps often lower the system input volume too. Your meter then barely
+  moves, and the echo gate below, which judges near-end speech by absolute level, mutes
+  your words while the far end talks. Transcriber raises the mic slowly, by up to 20 dB,
+  so the loud end of your recent speech sits at about −20 dBFS. It never makes a loud
+  microphone quieter, so AirPods and headsets pass through unchanged.
 - **Echo gate** (on by default). Without headphones your microphone also picks up the
   loudspeaker, so the far end would land in the transcript twice. The gate takes the
   system-audio channel as a reference, works out the delay and the echo gain, and mutes
